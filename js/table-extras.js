@@ -1,14 +1,5 @@
 // ===== Бюджетна класифікація: КЕКВ та ТПКВКМБ =====
-const kekvChips = c => (c.kekv || c.tpkvkmb) ? `<div class="mt-1 space-y-0.5 text-xs text-slate-500 leading-tight break-words">${c.kekv ? `<div title="Код КЕКВ">КЕКВ <b class="text-slate-700 tnum">${hl(c.kekv)}</b></div>` : ''}${c.tpkvkmb ? `<div title="Класифікатор ТПКВКМБ">ТПКВКМБ <b class="text-slate-700 tnum">${hl(c.tpkvkmb)}</b></div>` : ''}</div>` : '';
-function populateExtraFilters() {
-    [['filterKekv', 'kekv', 'Усі КЕКВ', 'kekvList'], ['filterTpkvkmb', 'tpkvkmb', 'Усі ТПКВКМБ', 'tpkvList']].forEach(([id, k, label, dl]) => {
-        const el = document.getElementById(id), cur = el.value;
-        const vals = [...new Set(contracts.map(c => c[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
-        el.innerHTML = `<option value="Усі">${label}</option>` + vals.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
-        el.value = vals.includes(cur) ? cur : 'Усі';
-        document.getElementById(dl).innerHTML = vals.map(v => `<option value="${escapeHtml(v)}">`).join('');
-    });
-}
+const kekvChips = c => (c.kekv || c.tpkvkmb) ? `<div class="mt-1 space-y-0.5 text-xs text-slate-500 leading-tight break-words">${c.kekv ? `<div title="${escapeHtml('КЕКВ ' + c.kekv + (dirName('kekv', c.kekv) ? ' — ' + dirName('kekv', c.kekv) : ''))}">КЕКВ <b class="text-slate-700 tnum">${hl(c.kekv)}</b></div>` : ''}${c.tpkvkmb ? `<div title="${escapeHtml('ТПКВКМБ ' + c.tpkvkmb + (dirName('tpk', c.tpkvkmb) ? ' — ' + dirName('tpk', c.tpkvkmb) : ''))}">ТПКВКМБ <b class="text-slate-700 tnum">${hl(c.tpkvkmb)}</b></div>` : ''}</div>` : '';
 
 // ===== Таблиця: позначки, підсвічування, імпорт, експорт =====
 let usageMap = {}, dupMap = {}, undoTimer;
@@ -24,7 +15,7 @@ function prepMarks() {
 function dkDot(c) {
     const u = usageMap[String(c.startDate || '').slice(0, 4) + '|' + (c.dkCode || '').trim()];
     if (!c.dkCode || !u) return '';
-    const p = u / LIMIT_THRESHOLD; if (p < 0.8) return '';
+    const p = u / LIMIT_THRESHOLD; if (p < WARN_RATIO) return '';
     return `<span class="inline-block h-2 w-2 rounded-full mr-1 ${p >= 1 ? 'bg-rose-500' : 'bg-amber-500'}" title="Використано ${Math.round(u).toLocaleString('uk-UA')} з ${LIMIT_THRESHOLD.toLocaleString('uk-UA')} грн (${Math.round(p * 100)}%)"></span>`;
 }
 function issueIcon(c) {
@@ -70,12 +61,12 @@ document.addEventListener('keydown', (e) => {
 });
 function exportToXLSX() {
     if (!lastFiltered.length) { showToast('Немає даних для експорту', 'info'); return; }
-    const aoa = [['Номер', 'Код ДК', 'Контрагент', 'Сума', 'Сума за планом', 'Початок', 'Кінець', 'Статус', 'Посилання', 'Примітка', 'Код КЕКВ', 'ТПКВКМБ'],
-        ...lastFiltered.map(c => [c.number, c.dkCode, c.counterparty, c.amount, c.planAmount || '', c.startDate, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb])];
+    const aoa = [['Номер', 'Код ДК', 'Контрагент', 'Сума', 'Сума за планом', 'Початок', 'Кінець', 'Статус', 'Посилання', 'Примітка', 'Код КЕКВ', 'ТПКВКМБ', 'Підрозділ', 'Відповідальний'],
+        ...lastFiltered.map(c => [c.number, c.dkCode, c.counterparty, c.amount, c.planAmount || '', c.startDate, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb, c.dept, c.owner])];
     aoa.push(['', '', 'Разом', lastFiltered.reduce((a, c) => a + c.amount, 0), lastFiltered.reduce((a, c) => a + (c.planAmount || 0), 0)]);
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [10, 14, 38, 14, 14, 12, 12, 14, 30, 50, 12, 14].map(w => ({ wch: w }));
-    ws['!autofilter'] = { ref: `A1:L${lastFiltered.length + 1}` };
+    ws['!cols'] = [10, 14, 38, 14, 14, 12, 12, 14, 30, 50, 12, 14, 24, 24].map(w => ({ wch: w }));
+    ws['!autofilter'] = { ref: `A1:N${lastFiltered.length + 1}` };
     for (let r = 2; r <= lastFiltered.length + 2; r++) ['D', 'E'].forEach(col => { if (ws[col + r] && typeof ws[col + r].v === 'number') ws[col + r].z = '#,##0.00'; });
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Договори');
     XLSX.writeFile(wb, `Dogovory_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -131,15 +122,28 @@ document.addEventListener('click', (e) => {
     if (!e.target.closest('#statusMenu')) closeStatusMenu();
     if (!e.target.closest('#viewMenu, #viewBtn')) document.getElementById('viewMenu').classList.add('hidden');
 });
-let viewPrefs = { dk: true, link: true, notes: true, dense: false };
+let viewPrefs = { dk: true, link: true, notes: true, density: 'normal' };
 try { Object.assign(viewPrefs, JSON.parse(localStorage.getItem('cl_view') || '{}')); } catch (e) {}
+if (viewPrefs.dense) { viewPrefs.density = 'compact'; delete viewPrefs.dense; }
 function setView(k, v) { viewPrefs[k] = v; try { localStorage.setItem('cl_view', JSON.stringify(viewPrefs)); } catch (e) {} applyView(); }
+const DENS_CLS = 'px-2 py-1.5 text-xs font-bold rounded-lg transition';
+function setDensity(d) { viewPrefs.density = d; try { localStorage.setItem('cl_view', JSON.stringify(viewPrefs)); } catch (e) {} applyView(); }
+const STATUS_DOT = { 'Діє': 'bg-emerald-500', 'На підписанні': 'bg-amber-500', 'Завершено': 'bg-slate-400', 'Розірвано': 'bg-rose-500' };
+const statusDot = s => `<span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900"><span class="w-2 h-2 rounded-full ${STATUS_DOT[s] || 'bg-slate-400'}"></span>${escapeHtml(s)}<i class="fa-solid fa-chevron-down text-[9px] text-slate-400"></i></span>`;
+function termBar(c) {
+    const open = c.status === 'Діє' || c.status === 'На підписанні', d = getDaysUntilEnd(c.endDate), total = new Date(c.endDate) - new Date(c.startDate);
+    if (!open || d === null || !(total > 0)) return '<div class="h-1.5 mt-1.5 rounded-full bg-slate-100"></div>';
+    const pct = Math.min(100, Math.max(0, (Date.now() - new Date(c.startDate)) / total * 100));
+    const bar = d < 0 ? 'bg-rose-500' : d <= 30 ? 'bg-amber-500' : 'bg-emerald-500', tx = d < 0 ? 'text-rose-600' : d <= 30 ? 'text-amber-600' : 'text-slate-500';
+    return `<div class="h-1.5 mt-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full ${bar}" style="width:${pct}%"></div></div><div class="text-xs font-semibold mt-1 ${tx}">${d < 0 ? 'Прострочено на ' + (-d) + ' дн.' : 'Залишилось ' + d + ' дн.'}</div>`;
+}
 function applyView() {
     const t = document.getElementById('contractTable').closest('table');
     t.classList.toggle('hc-dk', !viewPrefs.dk); t.classList.toggle('hc-link', !viewPrefs.link);
-    t.classList.toggle('hc-notes', !viewPrefs.notes); t.classList.toggle('dense', viewPrefs.dense);
+    t.classList.toggle('hc-notes', !viewPrefs.notes); t.classList.toggle('dens-cozy', viewPrefs.density === 'cozy'); t.classList.toggle('dens-compact', viewPrefs.density === 'compact');
+    ['cozy', 'normal', 'compact'].forEach(d => { const b = document.getElementById('dens-' + d); if (b) b.className = DENS_CLS + (viewPrefs.density === d ? ' bg-slate-900 text-white' : ' bg-slate-100 text-slate-600 hover:bg-slate-200'); });
     const tf = t.querySelectorAll('tfoot td'); tf[0].colSpan = viewPrefs.dk ? 3 : 2; tf[2].colSpan = viewPrefs.link ? 4 : 3;
-    ['dk', 'link', 'notes', 'dense'].forEach(k => { const el = document.getElementById('vp-' + k); if (el) el.checked = viewPrefs[k]; });
+    ['dk', 'link', 'notes'].forEach(k => { const el = document.getElementById('vp-' + k); if (el) el.checked = viewPrefs[k]; });
 }
 function goCounterparty(e, idx) {
     e.preventDefault(); e.stopPropagation();

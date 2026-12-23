@@ -57,10 +57,11 @@ function normalize(c) {
         amount: parseFloat(c.amount) || 0, planAmount: parseFloat(c.planAmount) || 0,
         startDate: d(c.startDate), endDate: d(c.endDate), status: ({ 'Завершена': 'Завершено' })[c.status] || c.status || 'Діє',
         link: String(c.link || '').trim(), notes: String(c.notes || '').trim(),
-        kekv: String(c.kekv ?? '').trim(), tpkvkmb: String(c.tpkvkmb ?? '').trim() };
+        kekv: String(c.kekv ?? '').trim(), tpkvkmb: String(c.tpkvkmb ?? '').trim(),
+        dept: String(c.dept ?? '').trim(), owner: String(c.owner ?? '').trim() };
 }
 const keyOf = c => [c.number, c.counterparty, c.startDate, c.dkCode].map(v => String(v || '').trim()).join('|');
-const sigOf = c => keyOf(c) + '|' + [c.amount, c.planAmount, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb].join('|');
+const sigOf = c => keyOf(c) + '|' + [c.amount, c.planAmount, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb, c.dept, c.owner].join('|');
 const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
 
 async function fetchServer() {
@@ -71,14 +72,14 @@ async function fetchServer() {
 }
 
 function refreshAll() {
-    prepAddenda(); updateStats(); updateYearFilter(); populateCounterpartyFilter(); populateExtraFilters(); renderAnalytics(); renderContracts(); renderDkLimits(); fillLists(); renderContacts(); renderBlanks(); renderCard();
+    prepAddenda(); updateStats(); updateYearFilter(); populateCounterpartyFilter(); populateExtraFilters(); applyPendingState(); renderAnalytics(); renderContracts(); renderDkLimits(); fillLists(); renderContacts(); renderBlanks(); renderCard(); renderDirectories(); renderTasksBadge(); renderTasksModal();
 }
 
 async function loadFromGoogleSheets(manual = true) {
     showLoading(true);
     try {
         contracts = await fetchServer();
-        refreshAll(); saveCache(); loadContacts(); loadFiles(); loadAddenda();
+        refreshAll(); saveCache(); loadContacts(); loadFiles(); loadAddenda(); loadExtras();
         if (manual) showToast('Дані оновлено з Google Таблиці');
     } catch (err) {
         showToast('Помилка при зчитуванні даних з хмари', 'error');
@@ -130,10 +131,14 @@ function updateStats() {
 
     const yr = String(new Date().getFullYear());
     const g = calcGroups(contracts.filter(c => String(c.startDate || '').slice(0, 4) === yr));
-    const near = Object.values(g).filter(o => o.eff >= LIMIT_THRESHOLD * 0.8).length;
+    const near = Object.values(g).filter(o => o.eff >= LIMIT_THRESHOLD * WARN_RATIO).length;
     const parts = [];
     if (expired) parts.push(`<button type="button" onclick="cardFilter('expired')" class="underline font-bold">${expired} прострочених</button>`);
     if (near) parts.push(`<button type="button" onclick="openDkPanel()" class="underline font-bold">${near} код(ів) ДК біля ліміту або понад ліміт (${yr})</button>`);
+    const tn = taskAttention();
+    if (tn.n) parts.push(`<button type="button" onclick="openTasks()" class="underline font-bold">${tn.n} завдань потребують уваги${tn.od ? ` (прострочено: ${tn.od})` : ''}</button>`);
+    const bo = budgetOver(new Date().getFullYear());
+    if (bo.length) parts.push(`<button type="button" onclick="openBudget()" class="underline font-bold">${bo.length} кодів КЕКВ/ТПКВКМБ перевищують асигнування</button>`);
     const strip = document.getElementById('alertStrip');
     strip.classList.toggle('hidden', parts.length === 0);
     strip.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span class="font-semibold">Потребує уваги:</span>' + parts.join('<span class="opacity-40">·</span>');
@@ -150,14 +155,16 @@ function openDkPanel() {
 }
 
 function resetFilters() {
+    resetAdv();
     document.getElementById('searchInput').value = '';
-    ['filterYear', 'filterStatus', 'filterCounterparty', 'filterKekv', 'filterTpkvkmb'].forEach(id => { document.getElementById(id).value = 'Усі'; });
+    ['filterYear', 'filterStatus', 'filterCounterparty', 'filterKekv', 'filterTpkvkmb', 'filterDept', 'filterOwner'].forEach(id => { document.getElementById(id).value = 'Усі'; });
     setQuickFilter('all');
 }
 
 function updateFilterBadge() {
-    const n = [document.getElementById('searchInput').value.trim(), ...['filterYear', 'filterStatus', 'filterCounterparty', 'filterKekv', 'filterTpkvkmb'].map(id => document.getElementById(id).value !== 'Усі' ? 1 : '')]
-        .filter(Boolean).length + (activeQuickFilter !== 'all' ? 1 : 0);
+    renderChips();
+    const n = [document.getElementById('searchInput').value.trim(), ...['filterYear', 'filterStatus', 'filterCounterparty', 'filterKekv', 'filterTpkvkmb', 'filterDept', 'filterOwner'].map(id => document.getElementById(id).value !== 'Усі' ? 1 : '')]
+        .filter(Boolean).length + (activeQuickFilter !== 'all' ? 1 : 0) + advCount();
     const b = document.getElementById('resetFiltersBtn');
     b.classList.toggle('hidden', n === 0);
     b.innerHTML = `<i class="fa-solid fa-xmark"></i> Скинути (${n})`;
@@ -186,7 +193,7 @@ function renderDkLimits() {
         const item = grouped[dk];
         const effectiveSum = item.eff;
         const percent = Math.round(effectiveSum / LIMIT_THRESHOLD * 100);
-        return { dk, item, effectiveSum, percent, isProblem: effectiveSum >= LIMIT_THRESHOLD * 0.8 };
+        return { dk, item, effectiveSum, percent, isProblem: effectiveSum >= LIMIT_THRESHOLD * WARN_RATIO };
     });
 
     const totalCount = rows.length;
@@ -229,7 +236,7 @@ function renderDkLimits() {
         if (effectiveSum > LIMIT_THRESHOLD) {
             statusBadge = `<span class="px-2.5 py-1 text-xs font-bold rounded-lg bg-rose-100 text-rose-700 border border-rose-200"><i class="fa-solid fa-triangle-exclamation"></i> Перевищено (>100k)</span>`;
             progressColor = 'bg-rose-500';
-        } else if (effectiveSum >= LIMIT_THRESHOLD * 0.8) {
+        } else if (effectiveSum >= LIMIT_THRESHOLD * WARN_RATIO) {
             statusBadge = `<span class="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-100 text-amber-700 border border-amber-200"><i class="fa-solid fa-triangle-exclamation"></i> Увага (80%+)</span>`;
             progressColor = 'bg-amber-500';
         } else {
@@ -287,7 +294,7 @@ function checkDkLimitLive() {
             <div>Факт по ДК <b>${escapeHtml(dk)}</b>: ${newTotal.toLocaleString('uk-UA')} грн без ПДВ (${newTotalVat.toLocaleString('uk-UA')} грн з ПДВ).</div>
             <div>По плану буде: <b>${newPlanTotal.toLocaleString('uk-UA')} грн</b> (поріг перевищено на ${(newPlanTotal - LIMIT_THRESHOLD).toLocaleString('uk-UA')} грн).</div>
         `;
-    } else if (newPlanTotal >= LIMIT_THRESHOLD * 0.8) {
+    } else if (newPlanTotal >= LIMIT_THRESHOLD * WARN_RATIO) {
         alertBox.className = "p-3 rounded-xl text-xs bg-amber-50 border border-amber-200 text-amber-800 space-y-0.5";
         alertBox.innerHTML = `
             <div class="font-bold flex items-center gap-1.5"><i class="fa-solid fa-circle-exclamation text-amber-600"></i> Наближення до ліміту</div>
@@ -378,7 +385,7 @@ function renderContracts() {
     const filterYear = document.getElementById('filterYear').value;
     const filterCounterparty = document.getElementById('filterCounterparty').value;
     const groupStats = {};
-    const filterKekv = document.getElementById('filterKekv').value, filterTpk = document.getElementById('filterTpkvkmb').value;
+    const filterKekv = document.getElementById('filterKekv').value, filterTpk = document.getElementById('filterTpkvkmb').value, filterDept = document.getElementById('filterDept').value, filterOwner = document.getElementById('filterOwner').value;
     updateFilterBadge();
     prepMarks();
 
@@ -388,12 +395,15 @@ function renderContracts() {
         const matchesSearch = String(item.number || '').toLowerCase().includes(search) || 
                              (item.dkCode && item.dkCode.toLowerCase().includes(search)) || 
                              (item.counterparty && item.counterparty.toLowerCase().includes(search)) ||
-        (item.kekv && item.kekv.includes(search)) || (item.tpkvkmb && item.tpkvkmb.includes(search));
+        (item.kekv && item.kekv.includes(search)) || (item.tpkvkmb && item.tpkvkmb.includes(search)) ||
+        (item.dept && item.dept.toLowerCase().includes(search)) || (item.owner && item.owner.toLowerCase().includes(search));
         const matchesStatus = filterStatus === 'Усі' || item.status === filterStatus;
         const matchesYear = filterYear === 'Усі' || (item.startDate && new Date(item.startDate).getFullYear().toString() === filterYear);
         const matchesCounterparty = filterCounterparty === 'Усі' || (item.counterparty && item.counterparty.trim() === filterCounterparty);
     const matchesKekv = filterKekv === 'Усі' || item.kekv === filterKekv;
     const matchesTpk = filterTpk === 'Усі' || item.tpkvkmb === filterTpk;
+    const matchesDept = filterDept === 'Усі' || item.dept === filterDept;
+    const matchesOwner = filterOwner === 'Усі' || item.owner === filterOwner;
         
         let matchesQuick = true;
         const daysLeft = getDaysUntilEnd(item.endDate);
@@ -401,7 +411,7 @@ function renderContracts() {
         else if (activeQuickFilter === 'expiring') matchesQuick = item.status === 'Діє' && daysLeft !== null && daysLeft >= 0 && daysLeft <= 30;
         else if (activeQuickFilter === 'nofile') matchesQuick = !item.link || item.link.trim() === '';
 
-        return matchesSearch && matchesStatus && matchesYear && matchesCounterparty && matchesKekv && matchesTpk && matchesQuick;
+        return matchesSearch && matchesStatus && matchesYear && matchesCounterparty && matchesKekv && matchesTpk && matchesDept && matchesOwner && matchesQuick && matchesAdv(item);
     });
 
     filtered.sort((a, b) => {
@@ -419,7 +429,7 @@ function renderContracts() {
         filtered.sort((a, b) => groupKey(a).localeCompare(groupKey(b), 'uk', { numeric: true }));
         filtered.forEach(c => { const k = groupKey(c), o = groupStats[k] || (groupStats[k] = { n: 0, sum: 0, plan: 0 }); o.n++; o.sum += c.amount; o.plan += parseFloat(c.planAmount) || 0; });
     }
-    lastFiltered = filtered;
+    lastFiltered = filtered; renderSelBar();
     const sumFiltered = filtered.reduce((acc, c) => acc + (parseFloat(c.amount) || 0), 0);
     const planFiltered = filtered.reduce((acc, c) => acc + (parseFloat(c.planAmount) || 0), 0);
     document.getElementById('filteredSum').innerText = sumFiltered.toLocaleString('uk-UA', { minimumFractionDigits: 2 }) + ' грн';
@@ -472,6 +482,7 @@ function renderContracts() {
             statusBadge = `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">Завершено</span>`;
         }
 
+        statusBadge = statusDot(item.status);
         const daysLeft = getDaysUntilEnd(item.endDate);
         let daysLeftBadge = '<span class="text-xs text-slate-300">—</span>';
         let rowBorderClass = '';
@@ -479,7 +490,7 @@ function renderContracts() {
         if (isOpenStatus && daysLeft !== null) {
             if (daysLeft < 0) {
                 daysLeftBadge = `<span class="inline-flex items-center gap-1 text-xs font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"><i class="fa-solid fa-triangle-exclamation"></i> Прострочено на ${Math.abs(daysLeft)} дн.</span>`;
-                if (item.status === 'Діє') rowBorderClass = 'border-l-4 border-l-rose-500';
+                if (item.status === 'Діє') rowBorderClass = 'border-l-4 border-l-rose-500 row-overdue';
             } else if (daysLeft <= 30) {
                 daysLeftBadge = `<span class="inline-flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200"><i class="fa-solid fa-clock"></i> Залишилось ${daysLeft} дн.</span>`;
                 if (item.status === 'Діє') rowBorderClass = 'border-l-4 border-l-amber-500';
@@ -493,41 +504,42 @@ function renderContracts() {
         const docLinkHtml = safeUrl(item.link) ? `<a href="${escapeHtml(safeUrl(item.link))}" target="_blank" rel="noopener" onclick="event.stopPropagation()" class="text-slate-500 hover:text-sky-600 hover:bg-sky-50 p-2 rounded-lg border border-transparent hover:border-sky-100 transition inline-flex items-center" title="Відкрити файл"><i class="fa-solid fa-paperclip"></i></a>` : '<span class="text-slate-300 text-xs">—</span>';
 
         tr.innerHTML = `
-            <td class="p-3 pl-4 align-top overflow-hidden">
-                <div class="font-bold text-slate-900 text-sm flex items-center gap-1.5"><span class="truncate">${hl(item.number)}</span>${issueIcon(item)}${adBadge(item)}<button type="button" data-copy="${escapeHtml(String(item.number))}" onclick="copyText(event, this)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-emerald-600 transition" title="Копіювати номер"><i class="fa-regular fa-copy text-xs"></i></button></div>
+            <td data-label="№" class="p-3 pl-4 align-top overflow-hidden">
+                <div class="font-bold text-slate-900 text-sm flex items-center gap-1.5"><input type="checkbox" class="row-sel shrink-0 accent-emerald-600" data-key="${escapeHtml(keyOf(item))}" ${selected.has(keyOf(item)) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSel(this.dataset.key, this.checked)" aria-label="Вибрати договір"><button type="button" data-key="${escapeHtml(keyOf(item))}" onclick="toggleExpand(event, this.dataset.key)" aria-label="Показати деталі" class="shrink-0 text-slate-400 hover:text-emerald-600 transition"><i class="fa-solid ${expanded.has(keyOf(item)) ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i></button><span class="truncate">${hl(item.number)}</span>${issueIcon(item)}${adBadge(item)}${taskBadge(item)}<button type="button" data-copy="${escapeHtml(String(item.number))}" onclick="copyText(event, this)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-emerald-600 transition" title="Копіювати номер"><i class="fa-regular fa-copy text-xs"></i></button></div>
             </td>
-            <td class="p-3 align-top overflow-hidden">
-                <div class="text-xs font-mono font-semibold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded inline-block border border-emerald-100 truncate max-w-full">
-                    <button type="button" data-v="${escapeHtml(item.dkCode || '')}" onclick="setSearch(event, this.dataset.v)" class="hover:underline" title="Фільтр за цим кодом">${dkDot(item)}${hl(item.dkCode || '—')}</button>
+            <td data-label="Код ДК" class="p-3 align-top overflow-hidden" onclick="event.stopPropagation()" ondblclick="openQuickEdit(event, ${actualIndex})" title="Подвійний клік: змінити КЕКВ / ТПКВКМБ">
+            <div class="text-xs font-mono font-semibold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded inline-block border border-emerald-100 truncate max-w-full">
+                    <button type="button" data-v="${escapeHtml(item.dkCode || '')}" onclick="setSearch(event, this.dataset.v)" class="hover:underline" title="${escapeHtml(dirName('dk', item.dkCode) || 'Фільтр за цим кодом')}">${dkDot(item)}${hl(item.dkCode || '—')}</button>
             </div>
             ${kekvChips(item)}
             </td>
-            <td class="p-3 align-top overflow-hidden">
+            <td data-label="Контрагент" class="p-3 align-top overflow-hidden">
                 <a href="#contacts" onclick="goCounterparty(event, ${actualIndex})" class="block font-semibold text-slate-800 hover:text-emerald-700 hover:underline text-sm leading-snug break-words" title="Відкрити картку контрагента">${hl(item.counterparty)}</a>
                 ${item.notes ? `<div class="text-xs text-slate-500 mt-0.5 line-clamp-2">${hl(item.notes)}</div>` : ''}
+                ${(item.dept || item.owner) ? `<div class="text-xs text-slate-500 mt-0.5">${[item.dept, item.owner].filter(Boolean).map(escapeHtml).join(' · ')}</div>` : ''}
             </td>
-            <td class="p-3 align-top whitespace-nowrap text-right tnum">
+            <td data-label="Сума" class="p-3 align-top whitespace-nowrap text-right tnum">
                 <div class="font-bold text-slate-900 text-sm cursor-copy" title="Клік — скопіювати суму" data-copy="${Number(item.amount)}" onclick="copyText(event, this)">${Number(item.amount).toLocaleString('uk-UA', { minimumFractionDigits: 2 })} <span class="text-xs font-normal text-slate-500">грн</span></div>
-                <div class="text-xs font-semibold text-sky-700 mt-0.5">
-                    ${item.planAmount ? Number(item.planAmount).toLocaleString('uk-UA', { minimumFractionDigits: 2 }) + ' грн (план)' : '<span class="text-slate-300 italic font-normal">план не вказано</span>'}
-                </div>
+                ${item.adCount && item.amount !== item.baseAmount ? (d => `<div class="text-xs mt-0.5 ${d >= 0 ? 'text-emerald-700' : 'text-rose-600'}" title="Початкова сума та зміна за додатковими угодами">було ${Number(item.baseAmount).toLocaleString('uk-UA')} → ${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString('uk-UA')}</div>`)(item.amount - item.baseAmount) : ''}
+                ${item.planAmount ? `<div class="text-xs text-slate-500 mt-0.5">план ${Number(item.planAmount).toLocaleString('uk-UA', { minimumFractionDigits: 2 })}</div>` : ''}
             </td>
-            <td class="p-3 align-top text-xs text-slate-500 whitespace-nowrap">
-                <div>${formatDate(item.startDate)} → ${formatDate(item.endDate)}</div>
-                
+            <td data-label="Термін дії" class="p-3 align-top whitespace-nowrap">
+                <div class="text-xs text-slate-600 tnum">${formatDate(item.startDate)} → ${formatDate(item.endDate)}</div>
+                ${termBar(item)}
             </td>
-            <td class="p-3 align-top">${docLinkHtml}</td>
-            <td class="p-3 align-top"><div><button type="button" onclick="openStatusMenu(event, ${actualIndex})" class="rounded-full" title="Змінити статус">${statusBadge}</button></div><div class="mt-1.5">${daysLeftBadge}</div></td>
-            <td class="p-3 pr-4 align-top text-right space-x-0.5 whitespace-nowrap">
+            <td data-label="Скан" class="p-3 align-top">${docLinkHtml}</td>
+            <td data-label="Статус" class="p-3 align-top"><div><button type="button" onclick="openStatusMenu(event, ${actualIndex})" class="rounded-full" title="Змінити статус">${statusBadge}</button></div></td>
+            <td data-label="Дії" class="p-3 pr-4 align-top text-right whitespace-nowrap"><div class="row-actions opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition">
                 <button onclick="editContract(${actualIndex})" class="text-slate-500 hover:text-emerald-600 p-1.5 rounded-lg hover:bg-emerald-50 transition" title="Редагувати">
                     <i class="fa-solid fa-pen-to-square"></i>
                 </button>
                 <button onclick="askDeleteContract(${actualIndex})" class="text-slate-500 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition" title="Видалити">
                     <i class="fa-solid fa-trash"></i>
-                </button>
+                </button></div>
             </td>
         `;
         tbody.appendChild(tr);
+        if (expanded.has(keyOf(item))) tbody.appendChild(expRow(item));
     });
 }
 
@@ -544,8 +556,12 @@ document.getElementById('contractForm').addEventListener('submit', async (e) => 
     const origKey = editIdx >= 0 && contracts[editIdx] ? keyOf(contracts[editIdx]) : null;
     const data = normalize({ number: g('number'), dkCode: g('dkCode'), counterparty: g('counterparty'),
         amount: g('amount'), planAmount: g('planAmount'), startDate: g('startDate'), endDate: g('endDate'),
-        status: g('status'), link: g('link'), notes: g('notes'), kekv: g('kekv'), tpkvkmb: g('tpkvkmb') });
+        status: g('status'), link: g('link'), notes: g('notes'), kekv: g('kekv'), tpkvkmb: g('tpkvkmb'), dept: g('dept'), owner: g('owner') });
     if (data.link && !safeUrl(data.link)) { showToast('Посилання має починатися з http:// або https://', 'error'); return; }
+    const hit = dirMatch(data.counterparty);
+    if (hit && hit.name !== data.counterparty && confirm(`У довіднику є «${hit.name}». Використати цю назву?`)) data.counterparty = hit.name;
+    const bm = budgetCheck(data, origKey, editIdx >= 0 && contracts[editIdx] ? dPart(contracts[editIdx]) : 0);
+    if (bm.length && !confirm('Перевищення асигнувань:\n' + bm.join('\n') + '\n\nЗберегти договір?')) return;
     const btn = document.getElementById('submitBtn');
     btn.disabled = true;
     const ok = await mutate(list => {
@@ -565,7 +581,7 @@ document.getElementById('contractForm').addEventListener('submit', async (e) => 
 
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    closeDeleteModal(); closeContactModal(); closeCard(); hideM('bfUpload'); hideM('bfEdit'); hideM('adModal');
+    closeDeleteModal(); closeContactModal(); closeCard(); hideM('bfUpload'); hideM('bfEdit'); hideM('adModal'); hideM('taskModal'); hideM('tasksModal'); hideM('dirModal'); hideM('dirBulkModal'); hideM('bulkModal'); hideM('budModal'); hideM('cpCardModal');
     if (!document.getElementById('formModal').classList.contains('hidden')) closeFormModal();
 });
 
@@ -595,6 +611,8 @@ function editContract(index) {
     document.getElementById('notes').value = item.notes || '';
 document.getElementById('kekv').value = item.kekv || '';
 document.getElementById('tpkvkmb').value = item.tpkvkmb || '';
+    document.getElementById('dept').value = item.dept || '';
+    document.getElementById('owner').value = item.owner || '';
 
     document.getElementById('formTitle').innerHTML = '<i class="fa-solid fa-pen-to-square text-emerald-600"></i> Редагувати договір';
     document.getElementById('submitBtn').innerHTML = '<i class="fa-solid fa-check"></i> Оновити';
@@ -659,9 +677,9 @@ function csvCell(v) {
 
 function exportToCSV() {
     if (lastFiltered.length === 0) { showToast('Немає даних для експорту', 'info'); return; }
-    let csv = "\uFEFFНомер;Код ДК;Контрагент;Сума;Сума по плану;Дата початку;Дата закінчення;Статус;Посилання;Примітка;Код КЕКВ;ТПКВКМБ\n";
+    let csv = "\uFEFFНомер;Код ДК;Контрагент;Сума;Сума по плану;Дата початку;Дата закінчення;Статус;Посилання;Примітка;Код КЕКВ;ТПКВКМБ;Підрозділ;Відповідальний\n";
     lastFiltered.forEach(c => {
-        csv += [c.number, c.dkCode, c.counterparty, c.amount, c.planAmount || '', c.startDate, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb].map(csvCell).join(';') + '\n';
+        csv += [c.number, c.dkCode, c.counterparty, c.amount, c.planAmount || '', c.startDate, c.endDate, c.status, c.link, c.notes, c.kekv, c.tpkvkmb, c.dept, c.owner].map(csvCell).join(';') + '\n';
     });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));

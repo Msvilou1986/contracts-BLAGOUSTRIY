@@ -55,17 +55,10 @@ async function deleteAttachment(id) {
     } catch (e) { showToast('Помилка видалення файлу', 'error'); }
     finally { busy = false; showLoading(false); }
 }
-async function migrateFiles(oldKey, newKey) {
-    try {
-        const fresh = await fetchFiles(); if (!fresh) return;
-        await postScript({ sheet: 'files', data: fresh.map(f => f.key === oldKey ? { ...f, key: newKey } : f) });
-        await pollFiles(l => !l.some(f => f.key === oldKey)); renderCard();
-    } catch (e) {}
-}
 function duplicateContract(idx) {
     const c = contracts[idx]; closeCard(); resetForm(); openFormModal();
     const set = (id, v) => { document.getElementById(id).value = v ?? ''; };
-    ['dkCode', 'kekv', 'tpkvkmb', 'counterparty', 'amount', 'planAmount', 'status', 'link', 'notes'].forEach(k => set(k, c[k]));
+    ['dkCode', 'kekv', 'tpkvkmb', 'dept', 'owner', 'counterparty', 'amount', 'planAmount', 'status', 'link', 'notes'].forEach(k => set(k, c[k]));
     set('amount', c.baseAmount ?? c.amount);
     ['number', 'startDate', 'endDate'].forEach(k => set(k, ''));
 }
@@ -102,9 +95,9 @@ function renderCard() {
             </div>
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
-                    <p class="text-xs font-bold text-emerald-300 uppercase tracking-wider">${c.dkCode ? 'ДК 021:2015 · ' + escapeHtml(c.dkCode) : 'Код ДК не вказано'}</p>
+                    <p class="text-xs font-bold text-emerald-300 uppercase tracking-wider">${c.dkCode ? 'ДК 021:2015 · ' + escapeHtml(c.dkCode) + (dirName('dk', c.dkCode) ? ' · ' + escapeHtml(dirName('dk', c.dkCode)) : '') : 'Код ДК не вказано'}</p>
                     <h2 class="text-2xl font-black mt-1 tnum">Договір № ${escapeHtml(c.number || 'б/н')}</h2>
-                    <a href="#contacts" onclick="closeCard(); goCounterparty(event, ${idx})" class="text-slate-200 hover:text-white hover:underline text-sm break-words">${escapeHtml(c.counterparty || 'Контрагента не вказано')}</a>
+                    <a href="#contacts" onclick="closeCard(); goCounterparty(event, ${idx})" class="text-slate-200 hover:text-white hover:underline text-sm break-words">${escapeHtml(c.counterparty || 'Контрагента не вказано')}</a>${cpMeta(c.counterparty)}
                 </div>
                 <button type="button" onclick="openStatusMenu(event, ${idx})" title="Змінити статус" class="px-3.5 py-1.5 rounded-full text-sm font-bold ring-1 ${stCls}">${escapeHtml(c.status)} <i class="fa-solid fa-chevron-down text-xs ml-1"></i></button>
             </div>
@@ -113,8 +106,8 @@ function renderCard() {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 ${blk('Суми', `<p class="text-2xl font-black text-slate-900 tnum">${money(c.amount)} <span class="text-sm font-semibold text-slate-500">грн</span></p>
                     <p class="text-sm font-semibold text-sky-700 mt-1 tnum">${c.planAmount ? money(c.planAmount) + ' грн (план)' : 'План не вказано'}</p>
-                    ${c.dkCode ? `<div class="mt-3"><div class="flex justify-between text-xs font-semibold text-slate-500 mb-1"><span>Ліміт за кодом ДК (${escapeHtml(String(c.startDate).slice(0, 4))})</span><span class="tnum ${up >= 100 ? 'text-rose-600' : up >= 80 ? 'text-amber-600' : ''}">${up}%</span></div>
-                    <div class="h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full ${up >= 100 ? 'bg-rose-500' : up >= 80 ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.min(up, 100)}%"></div></div>
+                    ${c.dkCode ? `<div class="mt-3"><div class="flex justify-between text-xs font-semibold text-slate-500 mb-1"><span>Ліміт за кодом ДК (${escapeHtml(String(c.startDate).slice(0, 4))})</span><span class="tnum ${up >= 100 ? 'text-rose-600' : up >= WARN_RATIO * 100 ? 'text-amber-600' : ''}">${up}%</span></div>
+                    <div class="h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-full ${up >= 100 ? 'bg-rose-500' : up >= WARN_RATIO * 100 ? 'bg-amber-500' : 'bg-emerald-500'}" style="width:${Math.min(up, 100)}%"></div></div>
                     <p class="text-xs text-slate-500 mt-1 tnum">${Math.round(u).toLocaleString('uk-UA')} з ${LIMIT_THRESHOLD.toLocaleString('uk-UA')} грн (з ПДВ)</p></div>` : ''}`)}
                 ${blk('Терміни', `<p class="text-sm font-semibold text-slate-800 tnum">${escapeHtml(fmtD(c.startDate))} → ${escapeHtml(fmtD(c.endDate))}</p>
                     <div class="relative h-2 bg-slate-200 rounded-full mt-4 mb-2"><div class="h-full rounded-full ${days !== null && days < 0 && open ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${pct}%"></div>
@@ -125,7 +118,9 @@ function renderCard() {
                 <p class="text-sm text-slate-600 tnum">Початкова сума: <b class="text-slate-800">${money(c.baseAmount ?? c.amount)}</b> · Актуальна: <b class="text-slate-900">${money(c.amount)}</b> грн${c.baseEnd && c.baseEnd !== c.endDate ? `<br>Початковий термін: <b>${escapeHtml(fmtD(c.baseEnd))}</b> · Актуальний: <b>${escapeHtml(fmtD(c.endDate))}</b>` : ''}</p>
                 ${adOf(c).map(a => `<div class="flex items-start gap-3 py-2 mt-2 border-t border-slate-200 text-sm"><div class="min-w-0 flex-1"><p class="font-bold text-slate-800">ДУ ${a.number ? '№ ' + escapeHtml(a.number) : ''} <span class="font-medium text-slate-500 tnum">від ${escapeHtml(fmtD(a.date))}</span></p><p class="text-slate-600 tnum">${parseFloat(a.delta) ? `<span class="${parseFloat(a.delta) > 0 ? 'text-emerald-700' : 'text-rose-600'} font-bold">${parseFloat(a.delta) > 0 ? '+' : ''}${money(a.delta)} грн</span>` : ''}${a.newEndDate ? ` · новий термін до ${escapeHtml(fmtD(a.newEndDate))}` : ''}</p>${a.note ? `<p class="text-xs text-slate-500">${escapeHtml(a.note)}</p>` : ''}</div><button type="button" data-aid="${escapeHtml(a.id)}" onclick="deleteAddendum(this.dataset.aid)" aria-label="Видалити додаткову угоду" class="text-slate-500 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition"><i class="fa-solid fa-trash"></i></button></div>`).join('')}
                 <button type="button" onclick="openAdModal()" class="mt-3 text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl hover:bg-emerald-100 transition"><i class="fa-solid fa-plus mr-1.5"></i>Додати додаткову угоду</button>`)}
-            ${(c.kekv || c.tpkvkmb) ? blk('Бюджетна класифікація', `<div class="grid grid-cols-2 gap-3 text-sm"><div><p class="text-xs text-slate-500">Код КЕКВ</p><p class="font-bold text-slate-800 tnum">${escapeHtml(c.kekv || '—')}</p></div><div><p class="text-xs text-slate-500">ТПКВКМБ</p><p class="font-bold text-slate-800 tnum">${escapeHtml(c.tpkvkmb || '—')}</p></div></div>`) : ''}
+            ${(c.dept || c.owner) ? blk('Підрозділ і відповідальний', `<p class="text-sm text-slate-800">${[c.dept, c.owner].filter(Boolean).map(escapeHtml).join(' · ')}</p>`) : ''}
+                    ${blk('Завдання', taskBlock(c))}
+                    ${(c.kekv || c.tpkvkmb) ? blk('Бюджетна класифікація', `<div class="grid grid-cols-2 gap-3 text-sm"><div><p class="text-xs text-slate-500">Код КЕКВ</p><p class="font-bold text-slate-800 tnum">${escapeHtml(c.kekv || '—')}</p>${nameLine('kekv', c.kekv)}</div><div><p class="text-xs text-slate-500">ТПКВКМБ</p><p class="font-bold text-slate-800 tnum">${escapeHtml(c.tpkvkmb || '—')}</p>${nameLine('tpk', c.tpkvkmb)}</div></div>`) : ''}
             ${c.notes ? blk('Предмет / примітка', `<p class="text-sm text-slate-700 whitespace-pre-line">${escapeHtml(c.notes)}</p>`) : ''}
             ${blk('Контакти контрагента', ps.length ? ps.map(p => {
                 const tel = p.phone.replace(/[^\d+]/g, ''), mail = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(p.email);

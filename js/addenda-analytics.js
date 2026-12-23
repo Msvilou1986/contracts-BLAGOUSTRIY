@@ -4,7 +4,7 @@ const normAd = a => ({ id: String(a.id || 'a' + Date.now().toString(36) + Math.r
 const adSig = a => [a.id, a.key, a.number, a.date, a.delta, a.newEndDate, a.note].join('|');
 const dPart = c => c.baseAmount === undefined ? 0 : c.amount - c.baseAmount;
 const adOf = c => (adMap[keyOf(c)] || []).slice().sort((a, b) => a.date.localeCompare(b.date));
-const adBadge = c => c.adCount ? `<span class="shrink-0 text-xs font-bold bg-sky-100 text-sky-700 rounded px-1.5" title="Додаткових угод: ${c.adCount}. Початкова сума: ${money(c.baseAmount)} грн">ДУ</span>` : '';
+const adBadge = c => c.adCount ? `<span class="shrink-0 text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-100 rounded px-1" title="Додаткових угод: ${c.adCount}. Початкова сума: ${money(c.baseAmount)} грн">ДУ</span>` : '';
 function prepAddenda() {
     adMap = {}; addenda.forEach(a => { (adMap[a.key] = adMap[a.key] || []).push(a); });
     contracts.forEach(c => {
@@ -61,20 +61,9 @@ document.getElementById('adForm').addEventListener('submit', async (e) => {
 function deleteAddendum(id) {
     if (confirm('Видалити цю додаткову угоду? Сума й термін договору повернуться до попередніх значень.')) mutateAddenda(l => l.filter(a => a.id !== id));
 }
-async function migrateAddenda(o, n) {
-    try {
-        const fresh = await fetchAddenda(); if (!fresh) return;
-        await postScript({ sheet: 'addenda', data: fresh.map(a => a.key === o ? { ...a, key: n } : a) });
-        for (let i = 0; i < 4; i++) { await new Promise(r => setTimeout(r, 1200)); const l = await fetchAddenda(); if (l && !l.some(a => a.key === o)) { addenda = l; break; } }
-        refreshAll();
-    } catch (e) {}
-}
-async function migrateKeys(o, n) {
-    if (contractFiles.some(f => f.key === o)) await migrateFiles(o, n);
-    if (addenda.some(a => a.key === o)) await migrateAddenda(o, n);
-}
+async function migrateKeys(o, n) { await rekeyAll({ [o]: n }); refreshAll(); }
 
-const groupKey = c => ({ counterparty: c.counterparty || 'Без контрагента', dkCode: c.dkCode || 'Без коду ДК', kekv: c.kekv || 'Без КЕКВ' })[groupBy];
+const groupKey = c => ({ counterparty: c.counterparty || 'Без контрагента', dkCode: c.dkCode || 'Без коду ДК', kekv: c.kekv || 'Без КЕКВ', dept: c.dept || 'Без підрозділу', owner: c.owner || 'Без відповідального' })[groupBy];
 function groupRow(k, st) {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td colspan="8" class="p-2.5 px-4" style="background:#e8eef5"><div class="flex flex-wrap items-center justify-between gap-2 text-sm"><span class="font-extrabold text-slate-800"><i class="fa-regular fa-folder-open mr-2 text-slate-500"></i>${escapeHtml(k)}</span><span class="text-xs font-bold text-slate-600 tnum">${st.n} дог. · ${money(st.sum)} грн${st.plan ? ' · план ' + money(st.plan) + ' грн' : ''}</span></div></td>`;
@@ -130,7 +119,7 @@ function anDonut(title, list, kind) {
         <div class="flex flex-wrap items-center gap-5"><svg viewBox="0 0 140 140" class="w-36 h-36 shrink-0">${arcs}<text x="70" y="74" text-anchor="middle" font-size="13" font-weight="800" fill="#0f172a">${shortN(total)}</text></svg>
         <div class="min-w-0 flex-1 space-y-1.5 text-sm">${entries.map(([l, v], i) => {
             const click = kind && !['Не вказано', 'Інші'].includes(l);
-            return `<div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${PAL[i % PAL.length]}"></span><span class="min-w-0 truncate font-semibold text-slate-700 ${click ? 'cursor-pointer hover:text-emerald-700 hover:underline' : ''}" ${click ? `data-k="${kind}" data-v="${escapeHtml(l)}" onclick="anFilter(this.dataset.k, this.dataset.v)"` : ''} title="${escapeHtml(l)}">${escapeHtml(l)}</span><span class="ml-auto tnum text-xs text-slate-500 shrink-0">${(v / total * 100).toFixed(1)}% · ${shortN(v)}</span></div>`;
+            return `<div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${PAL[i % PAL.length]}"></span><span class="min-w-0 truncate font-semibold text-slate-700 ${click ? 'cursor-pointer hover:text-emerald-700 hover:underline' : ''}" ${click ? `data-k="${kind}" data-v="${escapeHtml(l)}" onclick="anFilter(this.dataset.k, this.dataset.v)"` : ''} title="${escapeHtml(anLabel(kind, l))}">${escapeHtml(anLabel(kind, l))}</span><span class="ml-auto tnum text-xs text-slate-500 shrink-0">${(v / total * 100).toFixed(1)}% · ${shortN(v)}</span></div>`;
         }).join('')}</div></div></section>`;
 }
 function anBars(title, entries, kind, o = {}) {
@@ -138,7 +127,7 @@ function anBars(title, entries, kind, o = {}) {
     const max = o.max || Math.max(...entries.map(e => e[1]), 1);
     return `<section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5"><h3 class="text-sm font-extrabold text-slate-800 mb-4">${title}</h3><div class="space-y-2.5">${entries.map(([l, v, cls]) => {
         const click = kind && l !== 'Не вказано';
-        return `<div class="text-sm" title="${escapeHtml(l)}: ${o.fmt ? o.fmt(v) : money(v) + ' грн'}"><div class="flex justify-between gap-3 mb-1"><span class="min-w-0 truncate font-semibold text-slate-700 ${click ? 'cursor-pointer hover:text-emerald-700 hover:underline' : ''}" ${click ? `data-k="${kind}" data-v="${escapeHtml(l)}" onclick="anFilter(this.dataset.k, this.dataset.v)"` : ''}>${escapeHtml(l)}</span><span class="shrink-0 tnum text-slate-600 font-semibold">${o.fmt ? o.fmt(v) : money(v)}</span></div><div class="h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full ${cls || 'bg-emerald-500'}" style="width:${Math.min(100, Math.max(2, v / max * 100))}%"></div></div></div>`;
+        return `<div class="text-sm" title="${escapeHtml(l)}: ${o.fmt ? o.fmt(v) : money(v) + ' грн'}"><div class="flex justify-between gap-3 mb-1"><span class="min-w-0 truncate font-semibold text-slate-700 ${click ? 'cursor-pointer hover:text-emerald-700 hover:underline' : ''}" ${click ? `data-k="${kind}" data-v="${escapeHtml(l)}" onclick="anFilter(this.dataset.k, this.dataset.v)"` : ''}>${escapeHtml(anLabel(kind, l))}</span><span class="shrink-0 tnum text-slate-600 font-semibold">${o.fmt ? o.fmt(v) : money(v)}</span></div><div class="h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full ${cls || 'bg-emerald-500'}" style="width:${Math.min(100, Math.max(2, v / max * 100))}%"></div></div></div>`;
     }).join('')}</div></section>`;
 }
 const anTable = (title, note, heads, rows) => rows.length ? `<section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5"><h3 class="text-sm font-extrabold text-slate-800">${title}</h3>${note ? `<p class="text-xs text-slate-500 mt-1">${note}</p>` : ''}<div class="overflow-x-auto mt-3"><table class="w-full text-sm"><thead><tr class="text-left text-xs uppercase text-slate-500">${heads.map((h, i) => `<th class="py-1.5 pr-3 ${i ? 'text-right' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div></section>` : '';
@@ -159,7 +148,7 @@ function renderAnalytics() {
     const months = grp(src, c => String(c.startDate).slice(0, 7)).filter(e => e[0] !== 'Не вказано').sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => [k.split('-').reverse().join('.'), v]);
     const kekv = grp(src, c => c.kekv), tpk = grp(src, c => c.tpkvkmb), cps = grp(src, c => c.counterparty), stat = grp(src, c => c.status);
     const byYear = {}; src.forEach(c => { const y = String(c.startDate).slice(0, 4); (byYear[y] = byYear[y] || []).push(c); });
-    const risks = []; Object.entries(byYear).forEach(([y, l]) => Object.entries(calcGroups(l)).forEach(([dk, o]) => { if (dk !== 'Не вказано' && o.eff >= LIMIT_THRESHOLD * 0.8) risks.push({ y, dk, eff: o.eff, n: o.count }); }));
+    const risks = []; Object.entries(byYear).forEach(([y, l]) => Object.entries(calcGroups(l)).forEach(([dk, o]) => { if (dk !== 'Не вказано' && o.eff >= LIMIT_THRESHOLD * WARN_RATIO) risks.push({ y, dk, eff: o.eff, n: o.count }); }));
     risks.sort((a, b) => b.eff - a.eff);
     const sp = {}; src.forEach(c => { if (!c.dkCode || !c.counterparty) return; const k = [String(c.startDate).slice(0, 4), c.dkCode.trim(), c.counterparty].join('|'); (sp[k] = sp[k] || []).push(c); });
     const splits = Object.entries(sp).filter(([, l]) => l.length >= 2).map(([k, l]) => { const [y, dk, cp] = k.split('|'); return { y, dk, cp, n: l.length, eff: calcGroups(l)[dk].eff }; }).filter(x => x.eff >= LIMIT_THRESHOLD).sort((a, b) => b.eff - a.eff);
@@ -175,7 +164,7 @@ function renderAnalytics() {
     if (prev) {
         const pk = Object.fromEntries(grp(prev, c => c.kekv)), ck = Object.fromEntries(kekv), keys = [...new Set([...Object.keys(pk), ...Object.keys(ck)])].sort((a, b) => (ck[b] || 0) - (ck[a] || 0));
         cmp = anTable('Порівняння за КЕКВ', `Попередній період: ${pr[0].split('-').reverse().join('.')} – ${pr[1].split('-').reverse().join('.')}`, ['КЕКВ', 'Зараз', 'Раніше', 'Зміна'],
-            keys.map(k => { const a = ck[k] || 0, b = pk[k] || 0; return anRow([escapeHtml(k), money(a), money(b), b ? `${(a - b) / b * 100 > 0 ? '+' : ''}${((a - b) / b * 100).toFixed(1)}%` : '—']); }));
+            keys.map(k => { const a = ck[k] || 0, b = pk[k] || 0; return anRow([escapeHtml(anLabel('kekv', k)), money(a), money(b), b ? `${(a - b) / b * 100 > 0 ? '+' : ''}${((a - b) / b * 100).toFixed(1)}%` : '—']); }));
     }
     const pm = prev && S(prev, c => c.amount);
     anData = { kpi: [['Договорів', src.length], ['Загальна сума, грн', total], ['Сума за планом, грн', plan], ['Закінчуються за 30 днів', soon]], months, kekv, tpk, cps,
@@ -189,10 +178,10 @@ function renderAnalytics() {
         <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5"><h3 class="text-sm font-extrabold text-slate-800 mb-3">Суми за місяцями (за датою початку)</h3>${svgCols(months)}</section>
         <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5"><h3 class="text-sm font-extrabold text-slate-800 mb-1">Календар завершень: наступні 6 місяців</h3><p class="text-xs text-slate-500 mb-3">Діючі договори за місяцем кінцевого терміну</p>${svgCols(cal)}</section>
         ${anDonut('Розподіл за КЕКВ', kekv, 'kekv')}${anDonut('Розподіл за статусами', stat, '')}
-        ${anBars('Використання лімітів за кодами ДК', Object.entries(calcGroups(src)).filter(([k]) => k !== 'Не вказано').sort((a, b) => b[1].eff - a[1].eff).slice(0, 12).map(([k, o]) => [k, o.eff, o.eff >= LIMIT_THRESHOLD ? 'bg-rose-500' : o.eff >= LIMIT_THRESHOLD * 0.8 ? 'bg-amber-500' : 'bg-emerald-500']), 'dk', { max: LIMIT_THRESHOLD, fmt: v => `${Math.round(v / LIMIT_THRESHOLD * 100)}% · ${money(v)}` })}
+        ${anBars('Використання лімітів за кодами ДК', Object.entries(calcGroups(src)).filter(([k]) => k !== 'Не вказано').sort((a, b) => b[1].eff - a[1].eff).slice(0, 12).map(([k, o]) => [k, o.eff, o.eff >= LIMIT_THRESHOLD ? 'bg-rose-500' : o.eff >= LIMIT_THRESHOLD * WARN_RATIO ? 'bg-amber-500' : 'bg-emerald-500']), 'dk', { max: LIMIT_THRESHOLD, fmt: v => `${Math.round(v / LIMIT_THRESHOLD * 100)}% · ${money(v)}` })}
         ${anBars('Топ-10 контрагентів за сумою', cps.slice(0, 10), 'cp')}
         ${anDonut('Розподіл за ТПКВКМБ', tpk, 'tpkvkmb')}${cmp}</div>
-        ${anTable('Де ризик за лімітами ДК', `Коди ДК, використані на 80% і більше (за роком початку договору). Ліміт: ${LIMIT_THRESHOLD.toLocaleString('uk-UA')} грн.`, ['Код ДК (рік)', 'Використано', '% ліміту', 'Залишок', 'Договорів'], risks.map(r => anRow([`${escapeHtml(r.dk)} <span class="text-slate-500 font-normal">(${r.y})</span>`, money(r.eff), `<span class="font-bold ${r.eff >= LIMIT_THRESHOLD ? 'text-rose-600' : 'text-amber-600'}">${Math.round(r.eff / LIMIT_THRESHOLD * 100)}%</span>`, `<span class="${r.eff >= LIMIT_THRESHOLD ? 'text-rose-600 font-bold' : ''}">${LIMIT_THRESHOLD - r.eff < 0 ? 'перевищено на ' + money(r.eff - LIMIT_THRESHOLD) : money(LIMIT_THRESHOLD - r.eff)}</span>`, r.n], `data-k="dk" data-v="${escapeHtml(r.dk)}" onclick="anFilter(this.dataset.k, this.dataset.v)"`)))}
+        ${anTable('Де ризик за лімітами ДК', `Коди ДК, використані на ${Math.round(WARN_RATIO * 100)}% і більше (за роком початку договору). Ліміт: ${LIMIT_THRESHOLD.toLocaleString('uk-UA')} грн.`, ['Код ДК (рік)', 'Використано', '% ліміту', 'Залишок', 'Договорів'], risks.map(r => anRow([`${escapeHtml(r.dk)} <span class="text-slate-500 font-normal">(${r.y})</span>`, money(r.eff), `<span class="font-bold ${r.eff >= LIMIT_THRESHOLD ? 'text-rose-600' : 'text-amber-600'}">${Math.round(r.eff / LIMIT_THRESHOLD * 100)}%</span>`, `<span class="${r.eff >= LIMIT_THRESHOLD ? 'text-rose-600 font-bold' : ''}">${LIMIT_THRESHOLD - r.eff < 0 ? 'перевищено на ' + money(r.eff - LIMIT_THRESHOLD) : money(LIMIT_THRESHOLD - r.eff)}</span>`, r.n], `data-k="dk" data-v="${escapeHtml(r.dk)}" onclick="anFilter(this.dataset.k, this.dataset.v)"`)))}
         ${anTable('Можливе дроблення закупівель: перевірте', 'Кілька договорів одного року з тим самим кодом ДК і контрагентом, сума яких сягає ліміту. Це лише підказка для перевірки, а не висновок.', ['Контрагент · код ДК (рік)', 'Договорів', 'Разом (з ПДВ)'], splits.map(x => anRow([`${escapeHtml(x.cp)} · ${escapeHtml(x.dk)} <span class="text-slate-500 font-normal">(${x.y})</span>`, x.n, money(x.eff)], `data-k="dk" data-v="${escapeHtml(x.dk)}" onclick="anFilter(this.dataset.k, this.dataset.v)"`)))}
         ${anTable('Прострочені діючі договори', 'Статус «Діє», але кінцевий термін минув. Клік відкриває картку.', ['Договір · контрагент', 'Прострочено, днів', 'Сума'], overdue.map(c => anRow([`№ ${escapeHtml(c.number || 'б/н')} · ${escapeHtml(c.counterparty || '—')}`, -getDaysUntilEnd(c.endDate), money(c.amount)], `onclick="openCard(${contracts.indexOf(c)})"`)))}
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -208,8 +197,8 @@ function exportAnalytics() {
     const add = (n, aoa, w) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
     add('Показники', [['Показник', 'Значення'], ...d.kpi], [30, 20]);
     add('Місяці', [['Місяць', 'Сума, грн'], ...d.months], [12, 18]);
-    add('КЕКВ', [['КЕКВ', 'Сума, грн'], ...d.kekv], [18, 18]);
-    add('ТПКВКМБ', [['ТПКВКМБ', 'Сума, грн'], ...d.tpk], [18, 18]);
+    add('КЕКВ', [['КЕКВ', 'Назва', 'Сума, грн'], ...d.kekv.map(([k, v]) => [k, dirName('kekv', k), v])], [14, 50, 18]);
+    add('ТПКВКМБ', [['ТПКВКМБ', 'Назва', 'Сума, грн'], ...d.tpk.map(([k, v]) => [k, dirName('tpk', k), v])], [14, 50, 18]);
     add('Контрагенти', [['Контрагент', 'Сума, грн'], ...d.cps], [50, 18]);
     add('Ліміти ДК', [['Рік', 'Код ДК', 'Використано, грн', '% ліміту', 'Залишок, грн', 'Договорів'], ...d.risks], [8, 16, 18, 10, 16, 10]);
     add('Можливе дроблення', [['Рік', 'Код ДК', 'Контрагент', 'Договорів', 'Разом з ПДВ, грн'], ...d.splits], [8, 16, 50, 10, 18]);
