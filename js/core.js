@@ -72,7 +72,7 @@ async function fetchServer() {
 }
 
 function refreshAll() {
-    prepAddenda(); updateStats(); updateYearFilter(); populateCounterpartyFilter(); populateExtraFilters(); applyPendingState(); renderAnalytics(); renderContracts(); renderDkLimits(); fillLists(); renderContacts(); renderBlanks(); renderCard(); renderDirectories(); renderTasksBadge(); renderTasksModal();
+    prepAddenda(); updateStats(); updateYearFilter(); populateCounterpartyFilter(); populateExtraFilters(); applyPendingState(); renderAnalytics(); renderContracts(); renderDkLimits(); fillLists(); renderContacts(); renderBlanks(); renderCard(); renderDirectories(); renderTasksBadge(); renderTasksModal(); renderBudgetPage();
 }
 
 async function loadFromGoogleSheets(manual = true) {
@@ -505,7 +505,7 @@ function renderContracts() {
 
         tr.innerHTML = `
             <td data-label="№" class="p-3 pl-4 align-top overflow-hidden">
-                <div class="font-bold text-slate-900 text-sm flex items-center gap-1.5"><input type="checkbox" class="row-sel shrink-0 accent-emerald-600" data-key="${escapeHtml(keyOf(item))}" ${selected.has(keyOf(item)) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSel(this.dataset.key, this.checked)" aria-label="Вибрати договір"><button type="button" data-key="${escapeHtml(keyOf(item))}" onclick="toggleExpand(event, this.dataset.key)" aria-label="Показати деталі" class="shrink-0 text-slate-400 hover:text-emerald-600 transition"><i class="fa-solid ${expanded.has(keyOf(item)) ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i></button><span class="truncate">${hl(item.number)}</span>${issueIcon(item)}${adBadge(item)}${taskBadge(item)}<button type="button" data-copy="${escapeHtml(String(item.number))}" onclick="copyText(event, this)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-emerald-600 transition" title="Копіювати номер"><i class="fa-regular fa-copy text-xs"></i></button></div>
+                <div class="flex items-start gap-1.5"><input type="checkbox" class="row-sel shrink-0 accent-emerald-600 mt-1" data-key="${escapeHtml(keyOf(item))}" ${selected.has(keyOf(item)) ? 'checked' : ''} onclick="event.stopPropagation(); toggleSel(this.dataset.key, this.checked)" aria-label="Вибрати договір"><div class="min-w-0"><div class="font-bold text-slate-900 text-sm leading-snug [overflow-wrap:anywhere]" title="${escapeHtml(String(item.number))}">${item.number ? hl(item.number) : '<span class="font-normal text-slate-400">б/н</span>'}</div><div class="flex flex-wrap items-center gap-1 mt-0.5"><button type="button" data-key="${escapeHtml(keyOf(item))}" onclick="toggleExpand(event, this.dataset.key)" aria-label="Показати деталі" class="shrink-0 text-slate-400 hover:text-emerald-600 transition"><i class="fa-solid ${expanded.has(keyOf(item)) ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i></button>${issueIcon(item)}${adBadge(item)}${taskBadge(item)}<button type="button" data-copy="${escapeHtml(String(item.number))}" onclick="copyText(event, this)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-emerald-600 transition" title="Копіювати номер"><i class="fa-regular fa-copy text-xs"></i></button></div></div></div>
             </td>
             <td data-label="Код ДК" class="p-3 align-top overflow-hidden" onclick="event.stopPropagation()" ondblclick="openQuickEdit(event, ${actualIndex})" title="Подвійний клік: змінити КЕКВ / ТПКВКМБ">
             <div class="text-xs font-mono font-semibold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded inline-block border border-emerald-100 truncate max-w-full">
@@ -586,6 +586,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 function openFormModal() {
+    setTimeout(refreshHints, 0);
     document.getElementById('formModal').classList.remove('hidden');
     document.getElementById('formModal').classList.add('flex');
 }

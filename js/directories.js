@@ -1,5 +1,5 @@
 // ===== Довідники: контрагенти, КЕКВ, ТПКВКМБ, ДК, підрозділи, відповідальні, кошторис, параметри =====
-let dirRows = [], budRows = [], dirTab = 'cp', dirSearch = '', dirEditId = null, dirDupOpen = false, dirCheckOpen = false, dirShowArch = false, dupCache = [], budYear = String(new Date().getFullYear());
+let dirModalType = 'cp', dirRows = [], budRows = [], dirTab = 'set', dirSearch = '', dirEditId = null, dirDupOpen = false, dirCheckOpen = false, dirShowArch = false, dupCache = [], budYear = String(new Date().getFullYear());
 const DIR_CFG = {
     cp: { title: 'Контрагенти', byName: true }, kekv: { title: 'Коди КЕКВ', field: 'kekv' }, tpk: { title: 'Класифікатор ТПКВКМБ', field: 'tpkvkmb' },
     dk: { title: 'Коди ДК', field: 'dkCode' }, dept: { title: 'Підрозділи', byName: true, field: 'dept' }, resp: { title: 'Відповідальні', byName: true, field: 'owner' }
@@ -10,7 +10,7 @@ const exOf = r => { try { return JSON.parse(r.extra || '{}') || {}; } catch (e) 
 const isArch = r => !!exOf(r).arch;
 const dirOf = t => dirRows.filter(x => x.type === t);
 const TP = { kekv: 'kekv', tpkvkmb: 'tpk', dk: 'dk' };
-const dirName = (t, code) => { const r = dirRows.find(x => x.type === t && x.code === String(code || '').trim()); return r ? r.name : ''; };
+const dirName = (t, code) => { const r = dirRows.find(x => x.type === t && x.code === String(code || '').trim()); return r ? r.name : (t === 'dk' || t === 'kekv' || t === 'tpk' ? clsName(t, code) : ''); };
 const dirLabel = (t, code) => code + (dirName(t, code) ? ' — ' + dirName(t, code) : '');
 const anLabel = (kind, l) => TP[kind] && dirName(TP[kind], l) ? `${l} · ${dirName(TP[kind], l)}` : l;
 const nameLine = (t, code) => dirName(t, code) ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(dirName(t, code))}</p>` : '';
@@ -24,7 +24,7 @@ const cpMeta = name => {
     const r = dirMatch(name); if (!r || !r.code) return '';
     return ` <span class="text-xs text-slate-300 tnum">· ЄДРПОУ ${escapeHtml(r.code)}</span> <a href="https://opendatabot.ua/c/${encodeURIComponent(r.code)}" target="_blank" rel="noopener noreferrer" class="text-xs text-emerald-300 hover:underline">перевірити</a>`;
 };
-const DIR_TABS = [['cp', 'Контрагенти'], ['kekv', 'КЕКВ'], ['tpk', 'ТПКВКМБ'], ['dk', 'Коди ДК'], ['dept', 'Підрозділи'], ['resp', 'Відповідальні'], ['bud', 'Кошторис'], ['set', 'Параметри']];
+const DIR_TABS = [['set', 'Параметри'], ['dept', 'Підрозділи'], ['resp', 'Відповідальні'], ['kekv', 'КЕКВ'], ['tpk', 'ТПКВКМБ'], ['dk', 'Коди ДК'], ['maint', 'Обслуговування']];
 
 // ---- кошторис ----
 const normBud = x => ({ id: String(x.id || 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), year: String(x.year ?? '').trim().slice(0, 4), kind: String(x.kind) === 'tpk' ? 'tpk' : 'kekv', code: String(x.code ?? '').trim(), amount: String(parseFloat(x.amount) || 0) });
@@ -43,7 +43,12 @@ function budgetCheck(d, origKey, formDelta) {
     });
     return msgs;
 }
-function openBudget() { showView('dirs'); setDirTab('bud'); }
+function openBudget() { showView('budget'); }
+function renderBudgetPage() {
+    const box = document.getElementById('budgetBody'); if (!box) return;
+    renderBudget(box);
+    if (EXTRA_SUPPORT.budget === false) box.insertAdjacentHTML('afterbegin', '<div class="bg-amber-50 border border-amber-200 text-amber-900 text-sm rounded-xl p-4 mb-4"><p class="font-bold"><i class="fa-solid fa-plug-circle-exclamation"></i> Кошторис ще не підключено</p><p>Замініть код у Google Script на файл <b>apps-script-full.gs</b> і опублікуйте нову версію.</p></div>');
+}
 function renderBudget(box) {
     const years = [...new Set([...contracts.map(c => String(c.startDate).slice(0, 4)), ...budRows.map(b => b.year), String(new Date().getFullYear())].filter(Boolean))].sort().reverse();
     if (!years.includes(budYear)) budYear = years[0];
@@ -60,7 +65,7 @@ function renderBudget(box) {
                 <td class="p-3 text-right whitespace-nowrap">${b ? `<button type="button" data-b="edit" data-id="${escapeHtml(b.id)}" aria-label="Змінити" class="${ib}"><i class="fa-solid fa-pen-to-square"></i></button><button type="button" data-b="del" data-id="${escapeHtml(b.id)}" aria-label="Видалити" class="${ib.replace(/emerald/g, 'rose')}"><i class="fa-solid fa-trash"></i></button>` : `<button type="button" data-b="new" data-kind="${kind}" data-code="${escapeHtml(code)}" class="text-xs font-bold text-emerald-700 hover:underline">Задати</button>`}</td></tr>`;
         }).join('')}<tr class="border-t-2 border-slate-200 bg-slate-50 font-bold text-xs"><td class="p-3">Разом</td><td class="p-3 text-right tnum">${money(tA)}</td><td class="p-3 text-right tnum">${money(tU)}</td><td class="p-3 text-right tnum">${money(tA - tU)}</td><td></td><td></td></tr></tbody></table>` : '<p class="p-4 pt-0 text-sm text-slate-500 italic">Немає договорів і асигнувань за цей рік</p>') + '</section>';
     };
-    box.innerHTML = `<div class="flex flex-wrap items-center gap-3 mb-4"><label class="text-xs font-bold uppercase text-slate-500" for="budYearSel">Рік</label><select id="budYearSel" onchange="budYear = this.value; renderDirectories()" class="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white outline-none focus:border-emerald-500">${years.map(y => `<option ${y === budYear ? 'selected' : ''}>${y}</option>`).join('')}</select>
+    box.innerHTML = `<div class="flex flex-wrap items-center gap-3 mb-4"><label class="text-xs font-bold uppercase text-slate-500" for="budYearSel">Рік</label><select id="budYearSel" onchange="budYear = this.value; renderBudgetPage()" class="px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white outline-none focus:border-emerald-500">${years.map(y => `<option ${y === budYear ? 'selected' : ''}>${y}</option>`).join('')}</select>
         <button type="button" onclick="openBudModal()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold px-4 py-2 rounded-xl transition"><i class="fa-solid fa-plus mr-1.5"></i>Задати асигнування</button>
         <p class="text-xs text-slate-500">«Використано» = договори року за датою початку (без розірваних): сума за планом з ПДВ, а якщо плану немає, то сума з ПДВ, з урахуванням додаткових угод.</p></div><div class="space-y-4">${sect('kekv', 'Асигнування за КЕКВ')}${sect('tpk', 'Асигнування за ТПКВКМБ')}</div>`;
 }
@@ -97,6 +102,7 @@ function dirStats(t) {
 }
 function missingFor(t) {
     const cfg = DIR_CFG[t], have = new Set(dirOf(t).map(r => t === 'cp' ? cpKey(r.name) : cfg.byName ? r.name : r.code)), m = new Map();
+    if (t === 'dk' || t === 'kekv' || t === 'tpk') clsList(t).forEach(([c]) => have.add(c));
     const src = t === 'cp' ? [...contracts.map(c => c.counterparty), ...contacts.map(p => p.company)] : contracts.map(c => c[cfg.field]);
     src.forEach(v => { if (!v) return; const k = t === 'cp' ? cpKey(v) : v; if (!have.has(k)) { const o = m.get(k) || { value: v, n: 0 }; o.n++; m.set(k, o); } });
     return [...m.values()].sort((a, b) => b.n - a.n);
@@ -117,20 +123,9 @@ function renderDirectories() {
     document.getElementById('dirBtnBulk').classList.toggle('hidden', !isList || cfg.byName);
     document.getElementById('dirBtnMissing').classList.add('hidden');
     if (dirTab === 'set') { renderSettingsForm(box); return; }
-    if (dirTab === 'bud') { renderBudget(box); return; }
+    if (dirTab === 'maint') { renderMaintenance(box); return; }
     const q = dirSearch.toLowerCase().trim(); let html = '';
-    if (dirTab === 'cp' && dirDupOpen) {
-        dupCache = cpGroups();
-        html += `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-4"><p class="text-sm font-bold text-amber-900 mb-2">Схожі назви контрагентів: ${dupCache.length}</p>` +
-            (dupCache.length ? dupCache.map((g, i) => {
-                const def = (dirOf('cp').find(r => g.variants.some(v => v.name === r.name)) || {}).name || g.variants.slice().sort((a, b) => b.n - a.n)[0].name;
-                return `<div class="bg-white rounded-xl border border-amber-200 p-3 mb-2 text-sm"><p class="text-xs text-slate-500 mb-1">Оберіть правильну назву:</p>${g.variants.map(v => `<label class="flex items-center gap-2 py-0.5 cursor-pointer"><input type="radio" name="dupg-${i}" value="${escapeHtml(v.name)}" ${v.name === def ? 'checked' : ''}> <span class="font-semibold text-slate-700">${escapeHtml(v.name)}</span> <span class="text-xs text-slate-500">договорів: ${v.n}</span></label>`).join('')}<button type="button" onclick="mergeGroup(${i})" class="mt-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 transition"><i class="fa-solid fa-code-merge mr-1"></i>Об’єднати</button></div>`;
-            }).join('') : '<p class="text-sm text-amber-900">Дублікатів не знайдено.</p>') + '</div>';
-    }
-    if (dirCheckOpen) {
-        const sects = Object.keys(DIR_CFG).map(t => [t, missingFor(t)]).filter(([, l]) => l.length);
-        html += `<div class="bg-sky-50 border border-sky-200 rounded-2xl p-4 mb-4"><p class="text-sm font-bold text-sky-900 mb-2">Відповідність договорів і довідників</p>` + (sects.length ? sects.map(([t, l]) => `<div class="bg-white rounded-xl border border-sky-200 p-3 mb-2 text-sm"><div class="flex flex-wrap items-center justify-between gap-2"><p class="font-bold text-slate-800">${DIR_CFG[t].title}: немає в довіднику (${l.length})</p><button type="button" onclick="addMissing('${t}')" class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 transition">Додати всі</button></div><p class="text-xs text-slate-600 mt-1.5">${l.slice(0, 12).map(x => `${escapeHtml(x.value)} <span class="text-slate-400">(${x.n})</span>`).join(' · ')}${l.length > 12 ? ' …' : ''}</p></div>`).join('') : '<p class="text-sm text-sky-900">Усі значення з договорів є в довідниках.</p>') + '</div>';
-    }
+    if (dirCheckOpen) html += checkPanelHtml();
     const stats = dirStats(dirTab), ib = 'text-slate-500 hover:text-emerald-600 p-1.5 rounded-lg hover:bg-emerald-50 transition', byName = !!cfg.byName;
     const rows = dirOf(dirTab).filter(r => (dirShowArch || !isArch(r)) && (!q || (r.code + ' ' + r.name).toLowerCase().includes(q))).sort((a, b) => byName ? a.name.localeCompare(b.name, 'uk') : a.code.localeCompare(b.code, 'uk', { numeric: true }));
     const head = (dirTab === 'cp' ? ['Назва', 'ЄДРПОУ / РНОКПП'] : byName ? ['Назва'] : ['Код', 'Назва']).map(h => `<th class="p-3">${h}</th>`).join('');
@@ -143,12 +138,6 @@ function renderDirectories() {
     box.innerHTML = html;
 }
 document.getElementById('dirBody').addEventListener('click', (e) => {
-    const bb = e.target.closest('button[data-b]');
-    if (bb) {
-        if (bb.dataset.b === 'new') openBudModal(bb.dataset.kind, bb.dataset.code);
-        else { const b = budRows.find(x => x.id === bb.dataset.id); if (!b) return; if (bb.dataset.b === 'edit') openBudModal(null, null, b); else if (confirm(`Видалити асигнування ${b.code} (${b.year})?`)) mutateExtra('budget', normBud, sigBud, l => l.filter(x => x.id !== b.id), 'Асигнування видалено').then(r => { if (r) { budRows = r; saveCache(); refreshAll(); } }); }
-        return;
-    }
     const b = e.target.closest('button[data-d]'); if (!b) return;
     const r = dirRows.find(x => x.id === b.dataset.id); if (!r) return;
     if (b.dataset.d === 'card') openCpCard(r.id);
@@ -164,9 +153,10 @@ async function saveDir(fn, msg) {
     return !!r;
 }
 const CP_FIELDS = [['addr', 'dirAddr'], ['iban', 'dirIban'], ['bank', 'dirBank'], ['ipn', 'dirIpn'], ['director', 'dirDirector'], ['phone', 'dirPhone'], ['email', 'dirEmail'], ['site', 'dirSite'], ['note', 'dirNote']];
-function openDirModal(r) {
+function openDirModal(r, type) {
+    dirModalType = r ? r.type : (type || dirTab);
     dirEditId = r ? r.id : null; document.getElementById('dirForm').reset();
-    const cfg = DIR_CFG[dirTab], cp = dirTab === 'cp', byName = !!cfg.byName, ex = r ? exOf(r) : {};
+    const cfg = DIR_CFG[dirModalType], cp = dirModalType === 'cp', byName = !!cfg.byName, ex = r ? exOf(r) : {};
     document.getElementById('dirTitle').textContent = (r ? 'Редагувати: ' : 'Додати: ') + cfg.title;
     document.getElementById('dirCodeWrap').classList.toggle('hidden', byName && !cp);
     document.getElementById('dirCodeLabel').textContent = cp ? 'ЄДРПОУ / РНОКПП (необов’язково)' : 'Код *';
@@ -179,16 +169,18 @@ function openDirModal(r) {
 }
 document.getElementById('dirForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const code = document.getElementById('dirCode').value.trim(), name = document.getElementById('dirName').value.trim(), cfg = DIR_CFG[dirTab], cp = dirTab === 'cp', byName = !!cfg.byName;
+    const code = document.getElementById('dirCode').value.trim(), name = document.getElementById('dirName').value.trim(), cfg = DIR_CFG[dirModalType], cp = dirModalType === 'cp', byName = !!cfg.byName;
     if (cp && code && !/^(\d{8}|\d{10})$/.test(code)) { showToast('ЄДРПОУ має містити 8 цифр (РНОКПП 10 цифр)', 'error'); return; }
     if (!byName && !/^[\d-]{3,12}$/.test(code)) { showToast('Код має складатися з цифр', 'error'); return; }
     const ex = {}; if (cp) { CP_FIELDS.forEach(([k, id]) => { const v = document.getElementById(id).value.trim(); if (v) ex[k] = k === 'iban' ? v.replace(/\s+/g, '').toUpperCase() : v; }); if (document.getElementById('dirVat').checked) ex.vat = 1; if (ex.iban && !/^UA\d{27}$/.test(ex.iban)) { showToast('IBAN має вигляд UA + 27 цифр', 'error'); return; } }
     if (document.getElementById('dirArch').checked) ex.arch = 1;
-    if (dirOf(dirTab).some(x => x.id !== dirEditId && (cp ? cpKey(x.name) === cpKey(name) : byName ? x.name === name : x.code === code))) { showToast('Такий запис уже є в довіднику', 'error'); return; }
-    if (await saveDir(l => { const it = normDir({ id: dirEditId || '', type: dirTab, code, name, extra: Object.keys(ex).length ? JSON.stringify(ex) : '' }), i = l.findIndex(x => x.id === dirEditId); if (i >= 0) l[i] = it; else l.push(it); return l; }, 'Довідник збережено')) hideM('dirModal');
+    if (dirOf(dirModalType).some(x => x.id !== dirEditId && (cp ? cpKey(x.name) === cpKey(name) : byName ? x.name === name : x.code === code))) { showToast('Такий запис уже є в довіднику', 'error'); return; }
+    if (await saveDir(l => { const it = normDir({ id: dirEditId || '', type: dirModalType, code, name, extra: Object.keys(ex).length ? JSON.stringify(ex) : '' }), i = l.findIndex(x => x.id === dirEditId); if (i >= 0) l[i] = it; else l.push(it); return l; }, 'Довідник збережено')) hideM('dirModal');
 });
-function openCpCard(id) {
-    const r = dirRows.find(x => x.id === id); if (!r) return;
+function openCpCard(id) { const r = dirRows.find(x => x.id === id); if (r) showCpCard(r); }
+function openCpCardFor(name) { showCpCard(dirMatch(name) || { id: '', type: 'cp', name, code: '', extra: '' }); }
+function editCpRequisites(name) { const r = dirMatch(name); openDirModal(r || null, 'cp'); if (!r) document.getElementById('dirName').value = name; }
+function showCpCard(r) {
     const ex = exOf(r), k = cpKey(r.name), cs = contracts.filter(c => cpKey(c.counterparty) === k).sort((a, b) => String(b.startDate).localeCompare(String(a.startDate))), ps = contacts.filter(p => cpKey(p.company) === k);
     const row = (t, v) => v ? `<div class="flex gap-3 text-sm"><span class="w-32 shrink-0 text-xs font-bold uppercase text-slate-500 pt-0.5">${t}</span><span class="min-w-0 break-words text-slate-800">${v}</span></div>` : '';
     const total = cs.reduce((a, c) => a + c.amount, 0), byYear = {}; cs.forEach(c => { const y = String(c.startDate).slice(0, 4); byYear[y] = (byYear[y] || 0) + c.amount; });
@@ -198,7 +190,7 @@ function openCpCard(id) {
         <div class="py-3 border-t border-slate-100"><p class="text-xs font-extrabold uppercase text-slate-500 mb-2">Контактні особи (${ps.length})</p>${ps.length ? ps.map(p => `<p class="text-sm text-slate-700"><b>${escapeHtml(p.person)}</b>${p.position ? ' · ' + escapeHtml(p.position) : ''}${p.phone ? ' · ' + escapeHtml(p.phone) : ''}${p.email ? ' · ' + escapeHtml(p.email) : ''}</p>`).join('') : '<p class="text-sm text-slate-500 italic">Немає</p>'}</div>
         <div class="py-3 border-t border-slate-100"><p class="text-xs font-extrabold uppercase text-slate-500 mb-2">Договори: ${cs.length}, на суму ${money(total)} грн${Object.keys(byYear).length ? ' (' + Object.entries(byYear).sort().map(([y, v]) => `${y}: ${money(v)}`).join('; ') + ')' : ''}</p>
         ${cs.slice(0, 12).map(c => `<button type="button" onclick="hideM('cpCardModal'); showView('contracts'); openCard(${contracts.indexOf(c)})" class="w-full flex justify-between gap-3 text-left text-sm py-1.5 border-t border-slate-100 first:border-0 hover:bg-slate-50"><span class="truncate">№ ${escapeHtml(c.number || 'б/н')} · ${escapeHtml(fmtD(c.startDate))} → ${escapeHtml(fmtD(c.endDate))} · ${escapeHtml(c.status)}</span><span class="tnum shrink-0">${money(c.amount)}</span></button>`).join('')}${cs.length > 12 ? `<p class="text-xs text-slate-500 mt-1">… і ще ${cs.length - 12}</p>` : ''}</div>
-        <div class="flex flex-wrap gap-2 pt-3 border-t border-slate-100"><button type="button" onclick="hideM('cpCardModal'); setDirTab('cp'); openDirModal(dirRows.find(x => x.id === '${escapeHtml(r.id)}'))" class="text-sm font-bold px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition"><i class="fa-solid fa-pen-to-square mr-1.5"></i>Редагувати</button><button type="button" data-v="${escapeHtml(r.name)}" onclick="hideM('cpCardModal'); anFilter('cp', this.dataset.v)" class="text-sm font-bold px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 transition">Відкрити договори в таблиці</button></div>`;
+        <div class="flex flex-wrap gap-2 pt-3 border-t border-slate-100"><button type="button" data-n="${escapeHtml(r.name)}" onclick="hideM('cpCardModal'); editCpRequisites(this.dataset.n)" class="text-sm font-bold px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition"><i class="fa-solid fa-pen-to-square mr-1.5"></i>Редагувати</button><button type="button" data-v="${escapeHtml(r.name)}" onclick="hideM('cpCardModal'); anFilter('cp', this.dataset.v)" class="text-sm font-bold px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 transition">Відкрити договори в таблиці</button></div>`;
     showM('cpCardModal');
 }
 function openDirBulk() { document.getElementById('dirBulkText').value = ''; showM('dirBulkModal'); }
@@ -255,4 +247,36 @@ function populateExtraFilters() {
         const all = [...new Set([...vals, ...dirOf(t).filter(r => !isArch(r)).map(r => byName ? r.name : r.code)])].sort((a, b) => a.localeCompare(b, 'uk', { numeric: true }));
         document.getElementById(dl).innerHTML = all.map(v => `<option value="${escapeHtml(v)}">${byName ? '' : escapeHtml(dirName(t, v))}</option>`).join('');
     });
+}
+document.getElementById('budgetBody').addEventListener('click', (e) => {
+    const bb = e.target.closest('button[data-b]');
+    if (bb) {
+        if (bb.dataset.b === 'new') openBudModal(bb.dataset.kind, bb.dataset.code);
+        else { const b = budRows.find(x => x.id === bb.dataset.id); if (!b) return; if (bb.dataset.b === 'edit') openBudModal(null, null, b); else if (confirm(`Видалити асигнування ${b.code} (${b.year})?`)) mutateExtra('budget', normBud, sigBud, l => l.filter(x => x.id !== b.id), 'Асигнування видалено').then(r => { if (r) { budRows = r; saveCache(); refreshAll(); } }); }
+        return;
+    }
+});
+
+function cpDupHtml() {
+    let html = '';
+        dupCache = cpGroups();
+        html += `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-4"><p class="text-sm font-bold text-amber-900 mb-2">Схожі назви контрагентів: ${dupCache.length}</p>` +
+            (dupCache.length ? dupCache.map((g, i) => {
+                const def = (dirOf('cp').find(r => g.variants.some(v => v.name === r.name)) || {}).name || g.variants.slice().sort((a, b) => b.n - a.n)[0].name;
+                return `<div class="bg-white rounded-xl border border-amber-200 p-3 mb-2 text-sm"><p class="text-xs text-slate-500 mb-1">Оберіть правильну назву:</p>${g.variants.map(v => `<label class="flex items-center gap-2 py-0.5 cursor-pointer"><input type="radio" name="dupg-${i}" value="${escapeHtml(v.name)}" ${v.name === def ? 'checked' : ''}> <span class="font-semibold text-slate-700">${escapeHtml(v.name)}</span> <span class="text-xs text-slate-500">договорів: ${v.n}</span></label>`).join('')}<button type="button" onclick="mergeGroup(${i})" class="mt-2 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 transition"><i class="fa-solid fa-code-merge mr-1"></i>Об’єднати</button></div>`;
+            }).join('') : '<p class="text-sm text-amber-900">Дублікатів не знайдено.</p>') + '</div>';
+    return html;
+}
+function checkPanelHtml() {
+    let html = '';
+        const sects = Object.keys(DIR_CFG).map(t => [t, missingFor(t)]).filter(([, l]) => l.length);
+        html += `<div class="bg-sky-50 border border-sky-200 rounded-2xl p-4 mb-4"><p class="text-sm font-bold text-sky-900 mb-2">Відповідність договорів і довідників</p>` + (sects.length ? sects.map(([t, l]) => `<div class="bg-white rounded-xl border border-sky-200 p-3 mb-2 text-sm"><div class="flex flex-wrap items-center justify-between gap-2"><p class="font-bold text-slate-800">${DIR_CFG[t].title}: немає в довіднику (${l.length})</p><button type="button" onclick="addMissing('${t}')" class="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 transition">Додати всі</button></div><p class="text-xs text-slate-600 mt-1.5">${l.slice(0, 12).map(x => `${escapeHtml(x.value)} <span class="text-slate-400">(${x.n})</span>`).join(' · ')}${l.length > 12 ? ' …' : ''}</p></div>`).join('') : '<p class="text-sm text-sky-900">Усі значення з договорів є в довідниках.</p>') + '</div>';
+    return html;
+}
+function renderMaintenance(box) {
+    box.innerHTML = checkPanelHtml() + `<div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 max-w-2xl space-y-3">
+        <h3 class="text-sm font-extrabold text-slate-800">Обслуговування</h3>
+        <p class="text-sm text-slate-600">Перевірка відповідності вище показує значення з договорів, яких немає у довідниках (контрагенти, підрозділи, відповідальні та власні назви кодів). Класифікатори КЕКВ, ТПКВКМБ і ДК вбудовані в сайт, тому для них перевірка їх не вважає відсутніми.</p>
+        <button type="button" onclick="cleanupOrphans()" class="text-sm font-semibold px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 transition"><i class="fa-solid fa-broom mr-1.5"></i>Очистити зайве</button>
+        <p class="text-xs text-slate-500">Видаляє файли, додаткові угоди та завдання договорів, яких уже немає. Перед видаленням покаже список і попросить підтвердження.</p></div>`;
 }

@@ -38,7 +38,9 @@ async function mutateContacts(fn) {
     finally { busy = false; showLoading(false); }
 }
 
-function renderContacts() {
+function renderContacts() { renderContactsList(); const dp = document.getElementById('cpDup'); if (dp) dp.innerHTML = dirDupOpen ? cpDupHtml() : ''; }
+const cpLine = co => { const r = dirMatch(co); if (!r) return ''; const ex = exOf(r), p = [r.code ? 'ЄДРПОУ ' + r.code : '', ex.iban ? 'IBAN ' + ex.iban : '', ex.vat ? 'платник ПДВ' : ''].filter(Boolean); return p.length ? `<p class="text-xs text-slate-500 mt-0.5 tnum break-all">${escapeHtml(p.join(' · '))}</p>` : ''; };
+function renderContactsList() {
     const box = document.getElementById('contactsList');
     document.getElementById('contactsWarn').classList.toggle('hidden', contactsSupported !== false);
     const q = document.getElementById('contactSearch').value.toLowerCase().trim();
@@ -54,8 +56,8 @@ function renderContacts() {
     box.innerHTML = list.map(([co, ps]) => `
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5">
             <div class="flex justify-between items-start gap-3 mb-3">
-                <div class="min-w-0"><h3 class="font-extrabold text-slate-800 leading-snug break-words">${escapeHtml(co)}</h3>${statLine(co)}</div>
-                <button type="button" data-act="add" data-co="${escapeHtml(co)}" class="no-print shrink-0 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg hover:bg-emerald-100 transition"><i class="fa-solid fa-plus"></i> Контакт</button>
+                <div class="min-w-0"><h3 class="font-extrabold text-slate-800 leading-snug break-words">${escapeHtml(co)}</h3>${statLine(co)}${cpLine(co)}</div>
+                <div class="no-print shrink-0 flex flex-wrap gap-1.5 justify-end"><button type="button" data-act="add" data-co="${escapeHtml(co)}" class="no-print shrink-0 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg hover:bg-emerald-100 transition"><i class="fa-solid fa-plus"></i> Контакт</button><button type="button" data-act="card" data-co="${escapeHtml(co)}" class="text-xs font-bold text-slate-700 bg-white border border-slate-200 px-2.5 py-1 rounded-lg hover:bg-slate-50 transition">Картка</button><button type="button" data-act="req" data-co="${escapeHtml(co)}" class="text-xs font-bold text-slate-700 bg-white border border-slate-200 px-2.5 py-1 rounded-lg hover:bg-slate-50 transition">Реквізити</button></div>
             </div>
             ${ps.length ? ps.map(p => {
                 const tel = p.phone.replace(/[^\d+]/g, '');
@@ -77,6 +79,8 @@ function renderContacts() {
 document.getElementById('contactsList').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     if (b.dataset.act === 'add') openContactModal(null, b.dataset.co);
+    else if (b.dataset.act === 'card') openCpCardFor(b.dataset.co);
+    else if (b.dataset.act === 'req') editCpRequisites(b.dataset.co);
     else if (b.dataset.act === 'edit') openContactModal(contacts.find(c => c.id === b.dataset.id));
     else if (b.dataset.act === 'del') {
         const p = contacts.find(c => c.id === b.dataset.id);
